@@ -25,6 +25,7 @@
 #include "./ArchiveReader.h"
 #include "./ElfReader.h"
 #include "./PeReader.h"
+#include "./MachoReader.h"
 
 using GTIRB = GtirbBuilder::GTIRB;
 
@@ -39,7 +40,7 @@ gtirb::ErrorOr<GTIRB> GtirbBuilder::read(std::string Path)
     auto Context = std::make_shared<gtirb::Context>();
 
     // Parse an input binary with LIEF.
-    if(LIEF::ELF::is_elf(Path) || LIEF::PE::is_pe(Path))
+    if(LIEF::ELF::is_elf(Path) || LIEF::PE::is_pe(Path) || LIEF::MachO::is_macho(Path))
     {
         gtirb::IR* IR = gtirb::IR::Create(*Context);
 
@@ -73,6 +74,11 @@ gtirb::ErrorOr<GTIRB> GtirbBuilder::read(std::string Path)
                 break;
             }
             case LIEF::Binary::FORMATS::MACHO:
+            {
+                MachoReader Macho(Path, fs::path(Path).filename().string(), Context, IR, Binary);
+                Macho.build();
+                break;
+            }
             case LIEF::Binary::FORMATS::UNKNOWN:
             default:
                 return GtirbBuilder::build_error::NotSupported;
@@ -175,6 +181,8 @@ gtirb::FileFormat GtirbBuilder::format()
             return gtirb::FileFormat::ELF;
         case LIEF::Binary::FORMATS::PE:
             return gtirb::FileFormat::PE;
+        case LIEF::Binary::FORMATS::MACHO:
+            return gtirb::FileFormat::MACHO;
         default:
             break;
     }
