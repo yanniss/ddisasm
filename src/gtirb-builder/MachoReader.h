@@ -9,7 +9,8 @@ public:
     MachoReader(std::string Path, std::string Name, std::shared_ptr<gtirb::Context> Context,
              gtirb::IR* IR, std::shared_ptr<LIEF::Binary> Binary);
 
-    void build() override;
+    // i dont know if i need it yet.
+    /* void build() override; */
 
 protected:
     std::shared_ptr<LIEF::MachO::Binary> Macho;

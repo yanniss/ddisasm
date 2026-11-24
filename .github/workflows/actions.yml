@@ -1,5 +1,6 @@
 name: DDisasm Build
-on: [push]
+on: workflow_dispatch
+#on: [push]
 
 jobs:
   docker:
