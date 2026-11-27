@@ -111,13 +111,145 @@ void MachoReader::buildSections()
     Module->addAuxData<gtirb::schema::SectionProperties>(std::move(SectionProperties));
 }
 
+
 void MachoReader::buildSymbols()
 {
-    printf("buildSymbols!!!\n");
+    gtirb::schema::SymbolForwarding::Type SymbolForwarding;
+    std::map<std::string, gtirb::Symbol *> UndefinedSymbols;
+    std::set<std::pair<uint64_t, std::string>> DefinedSeen;
+
+    using SymType = LIEF::MachO::Symbol::TYPE;
+
+    // 1. Iterate over LC_SYMTAB entries
+    for (const LIEF::MachO::Symbol &Sym : Macho->symbols())
+    {
+        // Skip N_STAB debug entries
+        if ((Sym.raw_type() & 0xE0) != 0)
+        {
+            continue;
+        }
+
+        const std::string &Name = Sym.name();
+        if (Name.empty())
+        {
+            continue;
+        }
+
+        if (Sym.type() == SymType::UNDEFINED)
+        {
+            // External dylib import
+            if (!UndefinedSymbols.count(Name))
+            {
+                gtirb::Symbol *S = Module->addSymbol(*Context, Name);
+                UndefinedSymbols[Name] = S;
+            }
+        }
+        else if (Sym.type() == SymType::SECTION && Sym.value() != 0)
+        {
+            // Defined function or global data symbol at a concrete virtual address
+            uint64_t Val = Sym.value();
+            if (!DefinedSeen.count({Val, Name}))
+            {
+                Module->addSymbol(*Context, gtirb::Addr(Val), Name);
+                DefinedSeen.insert({Val, Name});
+            }
+        }
+    }
+
+    // 2. Also harvest external imports from LC_DYLD_CHAINED_FIXUPS (modern macOS / ARM64)
+    if (Macho->has_dyld_chained_fixups())
+    {
+        const auto *Fixups = Macho->dyld_chained_fixups();
+        for (const auto &Binding : Fixups->bindings())
+        {
+            if (Binding.has_symbol())
+            {
+                const std::string &Name = Binding.symbol()->name();
+                if (!Name.empty() && !UndefinedSymbols.count(Name))
+                {
+                    gtirb::Symbol *S = Module->addSymbol(*Context, Name);
+                    UndefinedSymbols[Name] = S;
+                }
+            }
+        }
+    }
+
+
+    if (Macho->has_dynamic_symbol_command())
+    {
+        const auto *DysymCmd = Macho->dynamic_symbol_command();
+        auto IndirectSyms = DysymCmd->indirect_symbols();
+
+        for (const LIEF::MachO::Section &Sec : Macho->sections())
+        {
+            if (Sec.type() != LIEF::MachO::Section::TYPE::SYMBOL_STUBS)
+            {
+                continue;
+            }
+
+            uint32_t StubStride = Sec.reserved2();
+            uint32_t IndirectIdx = Sec.reserved1();
+            if (StubStride == 0)
+            {
+                continue;
+            }
+
+            uint64_t NumStubs = Sec.size() / StubStride;
+
+            for (uint64_t i = 0; i < NumStubs; ++i)
+            {
+                if (IndirectIdx + i >= IndirectSyms.size())
+                {
+                    break;
+                }
+
+                const LIEF::MachO::Symbol *TargetSym = &IndirectSyms[IndirectIdx + i];
+                if (!TargetSym || TargetSym->name().empty())
+                {
+                    continue;
+                }
+
+                const std::string &TargetName = TargetSym->name();
+                auto It = UndefinedSymbols.find(TargetName);
+                if (It == UndefinedSymbols.end())
+                {
+                    gtirb::Symbol *ExtSym = Module->addSymbol(*Context, TargetName);
+                    It = UndefinedSymbols.emplace(TargetName, ExtSym).first;
+                }
+
+                gtirb::Addr StubAddr(Sec.virtual_address() + i * StubStride);
+                gtirb::Symbol *StubSym = Module->addSymbol(*Context, StubAddr, TargetName + "@stub");
+                SymbolForwarding[StubSym->getUUID()] = It->second->getUUID();
+            }
+        }
+    }
+
+    if (!SymbolForwarding.empty())
+    {
+        Module->addAuxData<gtirb::schema::SymbolForwarding>(std::move(SymbolForwarding));
+    }
+
+    printf("BUILD SYMBOLS!!!\n");
 }
 
 void MachoReader::addEntryBlock()
 {
+    if (!Macho->has_entrypoint())
+    {
+        return;
+    }
+
+    gtirb::Addr Entry = gtirb::Addr(Macho->entrypoint());
+    if (auto It = Module->findByteIntervalsOn(Entry); !It.empty())
+    {
+        if (gtirb::ByteInterval &Interval = *It.begin(); Interval.getAddress())
+        {
+            uint64_t Offset = Entry - *Interval.getAddress();
+            gtirb::CodeBlock *Block = Interval.addBlock<gtirb::CodeBlock>(*Context, Offset, 0);
+            Module->setEntryPoint(Block);
+        }
+    }
+
     printf("addEntryBlocks!!!\n");
 }
 
