@@ -119,8 +119,7 @@ void MachoReader::buildSymbols()
     std::set<std::pair<uint64_t, std::string>> DefinedSeen;
 
     using SymType = LIEF::MachO::Symbol::TYPE;
-
-    // 1. Iterate over LC_SYMTAB entries
+    // Iterate over LC_SYMTAB entries
     for (const LIEF::MachO::Symbol &Sym : Macho->symbols())
     {
         // Skip N_STAB debug entries
@@ -156,7 +155,7 @@ void MachoReader::buildSymbols()
         }
     }
 
-    // 2. Also harvest external imports from LC_DYLD_CHAINED_FIXUPS (modern macOS / ARM64)
+    // Also harvest external imports from LC_DYLD_CHAINED_FIXUPS (modern macOS / ARM64)
     if (Macho->has_dyld_chained_fixups())
     {
         const auto *Fixups = Macho->dyld_chained_fixups();
@@ -255,5 +254,90 @@ void MachoReader::addEntryBlock()
 
 void MachoReader::addAuxData()
 {
+    // Add `binaryType` aux data table.
+    using FileType = LIEF::MachO::Header::FILE_TYPE;
+    std::vector<std::string> BinaryType;
+    switch (Macho->header().file_type())
+    {
+        case FileType::DYLIB:
+        case FileType::BUNDLE:
+            BinaryType.emplace_back("DYN");
+            BinaryType.emplace_back("SHARED");
+            break;
+        case FileType::EXECUTE:
+            BinaryType.emplace_back("EXEC");
+            break;
+        case FileType::OBJECT:
+            BinaryType.emplace_back("REL");
+            break;
+        default:
+            std::cerr << "ERROR: Unsupported Mach-O file type: "
+                      << static_cast<uint32_t>(Macho->header().file_type()) << "\n";
+            std::exit(EXIT_FAILURE);
+    }
+    Module->addAuxData<gtirb::schema::BinaryType>(std::move(BinaryType));
+
+    // Add `relocations` aux data table.
+    std::set<auxdata::Relocation> RelocationTuples;
+
+    // Classic Mach-O relocations (object files, dysymtab external/local relocs)
+    for (const LIEF::MachO::Relocation &Reloc : Macho->relocations())
+    {
+        std::string SectionName;
+        if (Reloc.has_section())
+        {
+            SectionName = Reloc.section()->name();
+        }
+
+        std::string SymbolName;
+        if (Reloc.has_symbol())
+        {
+            SymbolName = Reloc.symbol()->name();
+        }
+
+        std::string Type = std::to_string(Reloc.type());
+        RelocationTuples.insert({Reloc.address(), Type, SymbolName, 0, 0, SectionName, "MACHO"});
+    }
+
+    // Modern chained fixup bindings (ARM64 / macOS 12+ GOT & data pointers)
+    if (Macho->has_dyld_chained_fixups())
+    {
+        const auto *Fixups = Macho->dyld_chained_fixups();
+        for (const auto &Binding : Fixups->bindings())
+        {
+            std::string SymbolName;
+            if (Binding.has_symbol())
+            {
+                SymbolName = Binding.symbol()->name();
+            }
+
+            RelocationTuples.insert(
+                {Binding.address(), "CHAINED_BIND", SymbolName, Binding.addend(), 0, "", "MACHO"});
+        }
+    }
+    Module->addAuxData<gtirb::schema::Relocations>(std::move(RelocationTuples));
+
+    // Add `libraries` aux data table (LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, etc.).
+    std::vector<std::string> Libraries;
+    for (const LIEF::MachO::DylibCommand &Lib : Macho->libraries())
+    {
+        if (!Lib.name().empty())
+        {
+            Libraries.push_back(Lib.name());
+        }
+    }
+    Module->addAuxData<gtirb::schema::Libraries>(std::move(Libraries));
+
+    // Add `libraryPaths` aux data table (LC_RPATH).
+    std::vector<std::string> LibraryPaths;
+    for (const LIEF::MachO::RPathCommand &RPath : Macho->rpaths())
+    {
+        if (!RPath.path().empty())
+        {
+            LibraryPaths.push_back(RPath.path());
+        }
+    }
+    Module->addAuxData<gtirb::schema::LibraryPaths>(std::move(LibraryPaths));
+
     printf("addAuxData!!!\n");
 }
