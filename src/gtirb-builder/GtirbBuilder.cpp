@@ -26,6 +26,7 @@
 #include "./ElfReader.h"
 #include "./PeReader.h"
 #include "./MachoReader.h"
+#include "LIEF/logging.hpp"
 
 using GTIRB = GtirbBuilder::GTIRB;
 
@@ -43,7 +44,9 @@ gtirb::ErrorOr<GTIRB> GtirbBuilder::read(std::string Path)
     if(LIEF::ELF::is_elf(Path) || LIEF::PE::is_pe(Path) || LIEF::MachO::is_macho(Path))
     {
         gtirb::IR* IR = gtirb::IR::Create(*Context);
-
+        // TEMP
+        LIEF::logging::set_level(LIEF::logging::LEVEL::CRITICAL);
+        // TEMP
         std::shared_ptr<LIEF::Binary> Binary{
             LIEF::ELF::is_elf(Path) ? LIEF::ELF::Parser::parse(Path) : LIEF::Parser::parse(Path)};
 

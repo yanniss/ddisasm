@@ -30,6 +30,9 @@
 #include "gtirb-decoder/target/ElfX86Loader.h"
 #include "gtirb-decoder/target/PeX64Loader.h"
 #include "gtirb-decoder/target/PeX86Loader.h"
+#include "gtirb-decoder/target/MachoArm64Loader.h"
+#include "gtirb-decoder/target/MachoX64Loader.h"
+#include "gtirb-decoder/target/MachoX86Loader.h"
 #include "gtirb-decoder/target/RawArm32Loader.h"
 #include "gtirb-decoder/target/RawArm64Loader.h"
 #include "gtirb-decoder/target/RawMips32Loader.h"
@@ -101,6 +104,10 @@ void registerDatalogLoaders()
     DisassemblyPass::registerLoader(
         {gtirb::FileFormat::ELF, gtirb::ISA::ARM64, gtirb::ByteOrder::Little}, ElfArm64Loader);
 
+    // Register MACHO-ARM64-LE target.
+    DisassemblyPass::registerLoader(
+        {gtirb::FileFormat::MACHO, gtirb::ISA::ARM64, gtirb::ByteOrder::Little}, MachoArm64Loader);
+
     // Register RAW-ARM64-LE target.
     DisassemblyPass::registerLoader(
         {gtirb::FileFormat::RAW, gtirb::ISA::ARM64, gtirb::ByteOrder::Little}, RawArm64Loader);
@@ -133,6 +140,10 @@ void registerDatalogLoaders()
     DisassemblyPass::registerLoader(
         {gtirb::FileFormat::PE, gtirb::ISA::IA32, gtirb::ByteOrder::Little}, PeX86Loader);
 
+    // Register MACHO-X86-LE target.
+    DisassemblyPass::registerLoader(
+        {gtirb::FileFormat::MACHO, gtirb::ISA::IA32, gtirb::ByteOrder::Little}, MachoX86Loader);
+
     // Register RAW-X86-LE target.
     DisassemblyPass::registerLoader(
         {gtirb::FileFormat::RAW, gtirb::ISA::IA32, gtirb::ByteOrder::Little}, RawX86Loader);
@@ -146,6 +157,10 @@ void registerDatalogLoaders()
     // Register PE-X64-LE target.
     DisassemblyPass::registerLoader(
         {gtirb::FileFormat::PE, gtirb::ISA::X64, gtirb::ByteOrder::Little}, PeX64Loader);
+
+    // Register MACHO-X64-LE target.
+    DisassemblyPass::registerLoader(
+        {gtirb::FileFormat::MACHO, gtirb::ISA::X64, gtirb::ByteOrder::Little}, MachoX64Loader);
 
     // Register RAW-X64-LE target.
     DisassemblyPass::registerLoader(

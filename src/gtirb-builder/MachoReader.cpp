@@ -228,7 +228,6 @@ void MachoReader::buildSymbols()
         Module->addAuxData<gtirb::schema::SymbolForwarding>(std::move(SymbolForwarding));
     }
 
-    printf("BUILD SYMBOLS!!!\n");
 }
 
 void MachoReader::addEntryBlock()
@@ -249,7 +248,6 @@ void MachoReader::addEntryBlock()
         }
     }
 
-    printf("addEntryBlocks!!!\n");
 }
 
 void MachoReader::addAuxData()
@@ -339,5 +337,4 @@ void MachoReader::addAuxData()
     }
     Module->addAuxData<gtirb::schema::LibraryPaths>(std::move(LibraryPaths));
 
-    printf("addAuxData!!!\n");
 }
