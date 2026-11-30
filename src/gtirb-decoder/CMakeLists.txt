@@ -14,6 +14,7 @@ set(DATALOG_DECODER_TARGETS
     arch/Mips32Loader.cpp
     format/ElfLoader.cpp
     format/PeLoader.cpp
+    format/MachoLoader.cpp
     format/RawLoader.cpp)
 
 add_library(gtirb_decoder STATIC Relations.cpp DatalogIO.cpp
