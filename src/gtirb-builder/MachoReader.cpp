@@ -45,12 +45,15 @@ void MachoReader::buildSections()
         }
 
         using VMProt = LIEF::MachO::SegmentCommand::VM_PROTECTIONS;
+        using SecFlags = LIEF::MachO::Section::FLAGS;
         uint32_t Prot = Segment->init_protection();
 
         bool Readable   = (Prot & static_cast<uint32_t>(VMProt::READ)) != 0;
         bool Writable   = (Prot & static_cast<uint32_t>(VMProt::WRITE)) != 0;
-        bool Executable = (Prot & static_cast<uint32_t>(VMProt::EXECUTE)) != 0;
-        bool Allocated  = Readable || Writable || Executable;
+        bool SegExec    = (Prot & static_cast<uint32_t>(VMProt::EXECUTE)) != 0;
+        bool Executable = SegExec && (Section.has(SecFlags::PURE_INSTRUCTIONS) ||
+                                      Section.has(SecFlags::SOME_INSTRUCTIONS));
+        bool Allocated  = Readable || Writable || SegExec;
 
         if(!Allocated)
         {
@@ -337,4 +340,24 @@ void MachoReader::addAuxData()
     }
     Module->addAuxData<gtirb::schema::LibraryPaths>(std::move(LibraryPaths));
 
+    // Populate the "alignment" AuxData table (section UUID -> byte alignment)
+    gtirb::schema::Alignment::Type Alignment;
+    for (const LIEF::MachO::Section& Sec : Macho->sections())
+    {
+        uint32_t AlignExp = Sec.alignment();
+        if (AlignExp == 0 || AlignExp >= 64)
+            continue;
+
+        uint64_t AlignBytes = 1ULL << AlignExp;
+        std::string FullName = Sec.segment()->name() + "," + Sec.name();
+        for (const gtirb::Section& GtirbSec :
+            Module->findSectionsOn(gtirb::Addr(Sec.virtual_address())))
+        {
+            if (GtirbSec.getName() == FullName)
+            {
+                Alignment[GtirbSec.getUUID()] = AlignBytes;
+            }
+        }
+    }
+    Module->addAuxData<gtirb::schema::Alignment>(std::move(Alignment));
 }
