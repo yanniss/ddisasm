@@ -121,6 +121,18 @@ void MachoReader::buildSymbols()
     std::map<std::string, gtirb::Symbol *> UndefinedSymbols;
     std::set<std::pair<uint64_t, std::string>> DefinedSeen;
 
+    auto getOrCreateExternalSymbol = [&](const std::string &SymName) -> gtirb::Symbol * {
+        auto It = UndefinedSymbols.find(SymName);
+        if (It != UndefinedSymbols.end())
+        {
+            return It->second;
+        }
+        gtirb::ProxyBlock *PB = Module->addProxyBlock(*Context);
+        gtirb::Symbol *S = Module->addSymbol(*Context, PB, SymName);
+        UndefinedSymbols.emplace(SymName, S);
+        return S;
+    };
+
     using SymType = LIEF::MachO::Symbol::TYPE;
     // Iterate over LC_SYMTAB entries
     for (const LIEF::MachO::Symbol &Sym : Macho->symbols())
@@ -142,7 +154,7 @@ void MachoReader::buildSymbols()
             // External dylib import
             if (!UndefinedSymbols.count(Name))
             {
-                gtirb::Symbol *S = Module->addSymbol(*Context, Name);
+                gtirb::Symbol *S = getOrCreateExternalSymbol(Name);
                 UndefinedSymbols[Name] = S;
             }
         }
@@ -169,7 +181,7 @@ void MachoReader::buildSymbols()
                 const std::string &Name = Binding.symbol()->name();
                 if (!Name.empty() && !UndefinedSymbols.count(Name))
                 {
-                    gtirb::Symbol *S = Module->addSymbol(*Context, Name);
+                    gtirb::Symbol *S = getOrCreateExternalSymbol(Name);
                     UndefinedSymbols[Name] = S;
                 }
             }
@@ -215,7 +227,7 @@ void MachoReader::buildSymbols()
                 auto It = UndefinedSymbols.find(TargetName);
                 if (It == UndefinedSymbols.end())
                 {
-                    gtirb::Symbol *ExtSym = Module->addSymbol(*Context, TargetName);
+                    gtirb::Symbol *ExtSym = getOrCreateExternalSymbol(TargetName);
                     It = UndefinedSymbols.emplace(TargetName, ExtSym).first;
                 }
 
