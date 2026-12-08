@@ -26,7 +26,7 @@ The disassembly has 3 main components:
  1- code_inference.dl
     -code_inference_postprocess.dl
     -cfg.dl
- 2- symbolization.pl
+ 2- symbolization.dl
     - use_def_analysis.dl
     - value_analysis.dl
     - data_access_analysis.dl
@@ -96,6 +96,8 @@ Convert between input_reg and register with arch.reg_map
 #include "binary/pe/pe_binaries.dl"
 #include "binary/pe/jump_tables.dl"
 #include "binary/pe/symbolization.dl"
+#include "binary/macho/macho_binaries.dl"
+// #include "binary/macho/symbolization.dl"
 
 // Architecture specific predicates.
 #include "arch/arch.dl"
@@ -324,7 +326,7 @@ Possible null-terminated ASCII string of 'Size' bytes begins at address 'EA'.
 */
 
 // Binning works by associating to objects that have addresses all the possible bins that these addresses
-// can be in. 
+// can be in.
 
 // We conservatively add rules, even for small objects (e.g., instructions) to extend the associated bin ids,
 // until we reach the object's end point. In most cases these rules will never fire.
@@ -337,7 +339,7 @@ opt_instruction(EA, EA+InstSize, Inst, EA / BIN_SIZE) :-
 opt_instruction(EA, InstEnd, Inst, Bin+1) :-
     opt_instruction(EA, InstEnd, Inst, Bin),
     Bin < InstEnd / BIN_SIZE.
-    
+
 .decl opt_address_in_data_address_binned(EA:address,Value:address,Bin:unsigned)
 opt_address_in_data_address_binned(EA, Value, EA / BIN_SIZE) :-
     address_in_data(EA, Value).
@@ -361,7 +363,7 @@ opt_loaded_section(Beg,End,Name,Beg / BIN_SIZE) :-
 opt_loaded_section(Beg,End,Name,Bin+1) :-
     opt_loaded_section(Beg,End,Name,Bin),
     Bin < End / BIN_SIZE.
-    
+
 .decl opt_data_segment(Begin:address,End:address,Bin:unsigned)
 opt_data_segment(Begin,End,Begin / BIN_SIZE) :-
     data_segment(Begin,End).

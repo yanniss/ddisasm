@@ -1,0 +1,106 @@
+/**
+This module defines predicates and rules specific of Mach-O binaries
+*/
+
+data_section(Section):-
+    section_property(Section,"Loaded"),
+    section_property(Section,"Initialized"),
+    !section_property(Section,"Executable").
+
+bss_section(Section),
+data_section(Section):-
+    binary_format("MACHO"),
+    section_property(Section,"Loaded"),
+    !section_property(Section,"Initialized"),
+    !section_property(Section,"Executable").
+
+non_zero_data_section(Section):-
+    data_section(Section),
+    !bss_section(Section).
+
+exception_section("__TEXT,__unwind_info").
+exception_section("__TEXT,__eh_frame").
+exception_section("__TEXT,__gcc_except_table").
+
+function_pointer_section("__DATA_CONST,__mod_init_func").
+function_pointer_section("__DATA,__mod_init_func").
+function_pointer_section("__DATA_CONST,__mod_term_func").
+function_pointer_section("__DATA,__mod_term_func").
+
+special_data_section(Section) :-
+    exception_section(Section).
+
+special_data_section(Section) :-
+    macho_got_section(Section).
+
+special_data_section(Section) :-
+    function_pointer_section(Section).
+
+special_data_section("__DATA,__thread_vars").
+special_data_section("__DATA_CONST,__objc_classlist").
+special_data_section("__DATA_CONST,__objc_selrefs").
+special_data_section("__DATA_CONST,__objc_protolist").
+special_data_section("__DATA,__objc_imageinfo").
+
+////////////////////////////////////////////////////////////////////////////
+// detect references  to libraries (calls to plt)
+.decl macho_plt_section(Name:symbol)
+
+macho_plt_section("__stubs").
+macho_plt_section("__auth_stubs").
+
+.decl macho_got_section(Name:symbol)
+
+macho_got_section("__DATA_CONST,__got").
+macho_got_section("__DATA_CONST,__auth_got").
+macho_got_section("__DATA,__got").
+macho_got_section("__DATA,__la_symbol_ptr").
+macho_got_section("__DATA,__nl_symbol_ptr").
+macho_got_section("__IMPORT,__pointers").
+
+
+.decl macho_plt_entry(EA:address, Function:symbol)
+
+macho_plt_entry(EA, Function):-
+    macho_plt_section(SecName),
+    loaded_section(Beg, End, SecName),
+    EA >= Beg, EA < End,
+    symbol(EA, _, _, _, _, _, "MACHO", _, StubName),
+    StubLen = strlen(StubName),
+    StubLen > 5,
+    substr(StubName, StubLen - 5, 5) = "@stub",
+    Function = substr(StubName, 0, StubLen - 5).
+
+plt_block(Block, Function):-
+   macho_plt_entry(EA, Function),
+   code_in_block(EA, Block).
+
+plt_block(Block, Function):-
+    plt_block(NextBlock, Function),
+    must_fallthrough(EA, NextBlock),
+    code_in_block(EA, Block),
+    macho_plt_section(SecName),
+    loaded_section(Beg, End, SecName),
+    Block >= Beg, EA < End.
+
+
+
+no_return_function("_abort") :- binary_format("MACHO").
+no_return_function("__exit") :- binary_format("MACHO").
+no_return_function("_exit") :- binary_format("MACHO").
+no_return_function("_quick_exit") :- binary_format("MACHO").
+no_return_function("___stack_chk_fail") :- binary_format("MACHO").
+no_return_function("___assert_rtn") :- binary_format("MACHO").
+no_return_function("_longjmp") :- binary_format("MACHO").
+no_return_function("_siglongjmp") :- binary_format("MACHO").
+no_return_function("__longjmp") :- binary_format("MACHO").
+no_return_function("_pthread_exit") :- binary_format("MACHO").
+no_return_function("_err") :- binary_format("MACHO").
+no_return_function("_errx") :- binary_format("MACHO").
+no_return_function("_verr") :- binary_format("MACHO").
+no_return_function("_verrx") :- binary_format("MACHO").
+no_return_function("___cxa_throw") :- binary_format("MACHO").
+no_return_function("___cxa_rethrow") :- binary_format("MACHO").
+no_return_function("___cxa_bad_cast") :- binary_format("MACHO").
+no_return_function("___cxa_bad_typeid") :- binary_format("MACHO").
+no_return_function("___clang_call_terminate") :- binary_format("MACHO").
