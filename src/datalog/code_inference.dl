@@ -288,12 +288,18 @@ invalid(Inst,"overlaps object") :-
     SymbolStart < InstEnd.
 
 
+/**
+Padding NOPs that may run into data without being data themselves.
+Filled in arm32_code_inference.dl; empty for the other architectures.
+*/
+.decl arm_padding_nop(EA:address)
+
 // propagate the invalid instructions backwards until ret or jmp (encoded in must_fallthrough)
 // propagate through direct jumps and calls
 invalid(From,"propagate from invalid"):-
     invalid(To,_),
     (
-        must_fallthrough(From,To);
+        must_fallthrough(From,To), !arm_padding_nop(From);
         direct_jump(From,To);
         direct_call(From,To);
         pc_relative_jump(From,To);

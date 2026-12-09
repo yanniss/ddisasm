@@ -25,6 +25,7 @@
 
 #include "../CompositeLoader.h"
 #include "../core/DataLoader.h"
+#include "../format/ElfLoader.h"
 #include "../format/RawLoader.h"
 
 CompositeLoader RawArm32Loader()
@@ -35,6 +36,8 @@ CompositeLoader RawArm32Loader()
     Loader.add<Arm32Loader>();
     Loader.add<DataLoader>(DataLoader::Pointer::DWORD);
     Loader.add(RawEntryLoader);
+    // ArchInfo (Profile, Arch) from aux data; the raw Cortex-M reader writes it.
+    Loader.add(ElfArchInfoLoader);
     return Loader;
 }
 

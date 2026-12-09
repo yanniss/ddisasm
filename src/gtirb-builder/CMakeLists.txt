@@ -1,4 +1,5 @@
-add_library(gtirb_builder STATIC GtirbBuilder.cpp ElfReader.cpp PeReader.cpp ArchiveReader.cpp)
+add_library(gtirb_builder STATIC GtirbBuilder.cpp ElfReader.cpp PeReader.cpp ArchiveReader.cpp
+            RawReader.cpp)
 
 target_link_libraries(gtirb_builder ${LIEF_LIBRARIES} ${Boost_LIBRARIES} gtirb gtirb_pprinter)
 

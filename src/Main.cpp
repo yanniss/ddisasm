@@ -52,6 +52,7 @@
 #include "Registration.h"
 #include "Version.h"
 #include "gtirb-builder/GtirbBuilder.h"
+#include "gtirb-builder/RawReader.h"
 #include "passes/DisassemblyPass.h"
 #include "passes/FunctionInferencePass.h"
 #include "passes/NoReturnPass.h"
@@ -141,6 +142,13 @@ int main(int argc, char **argv)
         "debug-dir", po::value<std::string>(), "location to write CSV files for debugging")(
         "hints", po::value<std::string>(), "location of user-provided hints file")(
         "input-file", po::value<std::string>(), "file to disasemble")(
+        "base", po::value<std::string>(),
+        "Read the input file as a raw ARM Cortex-M firmware image (the bytes as flashed: no "
+        "header) loaded at this address: hexadecimal with 0x, or decimal.")(
+        "cpu", po::value<std::string>()->default_value("cortex-m4"),
+        "Cortex-M core of a raw image read with --base (cortex-m0, cortex-m0plus, cortex-m1, "
+        "cortex-m3, cortex-m4, cortex-m7, cortex-m23, cortex-m33, cortex-m35p, cortex-m52, "
+        "cortex-m55, cortex-m85).")(
         "ignore-errors", "Return success even if there are disassembly errors.")(
         "keep-functions,K", po::value<std::vector<std::string>>()->multitoken(),
         "Print the given functions even if they are skipped by default (e.g. _start)")(
@@ -220,11 +228,48 @@ int main(int argc, char **argv)
     checkOutputParamIsWritable(vm, "ir");
     checkOutputParamIsWritable(vm, "json");
 
+    // A raw Cortex-M image (--base): check the base address and the core first.
+    bool RawInput = vm.count("base") > 0;
+    uint64_t RawBase = 0;
+    const std::string &RawCpu = vm["cpu"].as<std::string>();
+    if(RawInput)
+    {
+        const std::string &Text = vm["base"].as<std::string>();
+        bool Hex = Text.size() > 2 && Text[0] == '0' && (Text[1] == 'x' || Text[1] == 'X');
+        size_t End = 0;
+        try
+        {
+            RawBase = std::stoull(Text, &End, Hex ? 16 : 10);
+        }
+        catch(const std::exception &)
+        {
+            End = 0;
+        }
+        if(Text.empty() || End != Text.size() || RawBase > 0xffffffffULL)
+        {
+            std::cerr << "Error: --base " << Text
+                      << ": expected a 32-bit address, hexadecimal with 0x or decimal\n";
+            return 1;
+        }
+        if(RawReader::cortexMArch(RawCpu).empty())
+        {
+            std::cerr << "Error: --cpu " << RawCpu
+                      << ": unknown core; known: " << RawReader::cortexMNames() << "\n";
+            return 1;
+        }
+    }
+    else if(!vm["cpu"].defaulted())
+    {
+        std::cerr << "Error: --cpu is only used with --base (a raw Cortex-M image)\n";
+        return 1;
+    }
+
     // Parse and build a GTIRB module from a supported binary object file.
     std::cerr << "Building the initial gtirb representation " << std::flush;
     auto StartBuildZeroIR = std::chrono::high_resolution_clock::now();
     std::string Filename = vm["input-file"].as<std::string>();
-    auto GTIRB = GtirbBuilder::read(Filename);
+    auto GTIRB = RawInput ? RawReader::readCortexM(Filename, RawBase, RawCpu)
+                          : GtirbBuilder::read(Filename);
     if(!GTIRB)
     {
         std::cerr << "\nERROR: " << Filename << ": " << GTIRB.getError().message() << "\n";

@@ -236,6 +236,115 @@ invalid(EA,"hlt: min v8"):-
     VerID < 8,
     instruction_get_operation(EA,"HLT").
 
+/**
+Vector registers that no Microcontroller-profile FPU provides: FPv4 and FPv5
+have D0-D15 only and no Advanced SIMD, so no Q registers. Armv8.1-M MVE uses
+Q0-Q7 and is excluded.
+*/
+.decl arm_reg_absent_on_m_profile(Reg:input_reg)
+
+arm_reg_absent_on_m_profile(Reg):-
+    Index = range(0,16,1),
+    Reg = cat("Q", to_string(Index)).
+
+arm_reg_absent_on_m_profile(Reg):-
+    Index = range(16,32,1),
+    Reg = cat("D", to_string(Index)).
+
+invalid(EA,"arm: vector register absent on M profile"):-
+    arch_info("Profile","Microcontroller"),
+    !arch_info("Arch","v8_1_M_Main"),
+    register_access(EA,Reg,_),
+    arm_reg_absent_on_m_profile(Reg).
+
+/**
+IT blocks that cannot occur in real code: each case below is UNPREDICTABLE or
+"not permitted in IT block" in the ARMv7-M ARM (DDI 0403E.b).
+*/
+
+// A7.7.37 IT: "E must not be specified if <firstcond> is AL".
+invalid(IT,"arm: impossible IT block"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(IT,Operation),
+    substr(Operation,0,2) = "IT",
+    contains("E",Operation),
+    instruction_get_op(IT,1,Op),
+    op_special(Op,"it","AL").
+
+// A7.7.37 IT: "if InITBlock() then UNPREDICTABLE" (no IT inside an IT block).
+invalid(IT,"arm: impossible IT block"):-
+    arch_info("Profile","Microcontroller"),
+    arch.it_conditional(EA,IT),
+    instruction_get_operation(EA,Operation),
+    substr(Operation,0,2) = "IT".
+
+// A7.7.76 MOV (register), encoding T2: "MOVS <Rd>,<Rm> Not permitted inside
+// IT block". T2 is the only 2-byte MOVS with two register operands.
+invalid(IT,"arm: impossible IT block"):-
+    arch_info("Profile","Microcontroller"),
+    arch.it_conditional(EA,IT),
+    instruction_get_operation(EA,"MOVS"),
+    instruction(EA,2,_,_,_,_,_,_,_,_),
+    instruction_get_op(EA,1,Op1),
+    op_regdirect(Op1,_),
+    instruction_get_op(EA,2,Op2),
+    op_regdirect(Op2,_).
+
+// B, BL, BLX, BX, TBB, TBH, LDM/POP with PC, LDR/MOV/ADD to PC:
+// "if InITBlock() && !LastInITBlock() then UNPREDICTABLE" (A7.7.4, 12, 18,
+// 19, 20, 40, 42-44, 76, 98, 182). Such an instruction must be the last one.
+invalid(IT,"arm: impossible IT block"):-
+    arch_info("Profile","Microcontroller"),
+    arch.it_conditional(EA,IT),
+    (
+        arch.jump(EA);
+        arch.call(EA,_);
+        arch.return(EA)
+    ),
+    next(EA,Next),
+    arch.it_conditional(Next,IT).
+
+// A7.7.21 CBZ, CBNZ: "if InITBlock() then UNPREDICTABLE".
+invalid(IT,"arm: impossible IT block"):-
+    arch_info("Profile","Microcontroller"),
+    arch.it_conditional(EA,IT),
+    instruction_get_operation(EA,Operation),
+    (
+        Operation = "CBZ";
+        Operation = "CBNZ"
+    ).
+
+/**
+Instructions that do not exist on the declared M-profile architecture: the
+Armv8-M Security Extension (SG, BXNS, BLXNS, TT, TTT, TTA, TTAT) before
+Armv8-M, and SMC, SETPAN on every M profile.
+*/
+.decl arm_op_absent_on_m_profile(Arch:symbol,Operation:symbol)
+
+arm_op_absent_on_m_profile(Arch,Operation):-
+    (
+        Arch = "v6_M"; Arch = "v6S_M"; Arch = "v7"; Arch = "v7E_M"
+    ),
+    (
+        Operation = "SG"; Operation = "BXNS"; Operation = "BLXNS";
+        Operation = "TT"; Operation = "TTT"; Operation = "TTA"; Operation = "TTAT"
+    ).
+
+arm_op_absent_on_m_profile(Arch,Operation):-
+    (
+        Arch = "v6_M"; Arch = "v6S_M"; Arch = "v7"; Arch = "v7E_M";
+        Arch = "v8_M_Base"; Arch = "v8_M_Main"; Arch = "v8_1_M_Main"
+    ),
+    (
+        Operation = "SMC"; Operation = "SETPAN"
+    ).
+
+invalid(EA,"arm: instruction absent on this M profile architecture"):-
+    arch_info("Profile","Microcontroller"),
+    arch_info("Arch",Arch),
+    arm_op_absent_on_m_profile(Arch,Operation),
+    instruction_get_operation(EA,Operation).
+
 invalid(EA,"writeback to PC"):-
     instruction_writeback(EA),
     instruction_get_op(EA,_,Op),
@@ -382,10 +491,52 @@ known_block(Block,"code",Size,"arm: THM_CALL relocation"):-
 //////////////////////////////////////////////////////////////////////////
 // literal pools
 
+/**
+An instruction candidate inside a referenced string casts no literal-pool vote.
+
+The 16-bit LDR (literal) has its high byte in 0x48-0x4F ('H'-'O'), so text
+decodes as `ldr rX,[pc,#N]` candidates whose "literal" often lands on the code
+after the string. A referenced string is an `ascii_string` longer than 8 bytes
+whose address is held by an aligned word or computed by a pc-relative
+instruction outside it. Only votes are removed; nothing is made invalid.
+*/
+.decl arm_referenced_string(Beg:address,End:address)
+
+arm_referenced_string(Beg,End):-
+    arch_info("Profile","Microcontroller"),
+    ascii_string(Beg,End),
+    End - Beg > 8,
+    address_in_data(EA,Beg),
+    EA band 3 = 0.
+
+arm_referenced_string(Beg,End):-
+    arch_info("Profile","Microcontroller"),
+    ascii_string(Beg,End),
+    End - Beg > 8,
+    arch.pc_relative_addr(EA_ref,_,Beg),
+    RefAddr = EA_ref - (EA_ref band 1),
+    ( RefAddr < Beg ; RefAddr >= End ).
+
+.decl arm_in_referenced_string(EA:address)
+
+arm_in_referenced_string(EA):-
+    arm_referenced_string(Beg,End),
+    EA = range(Beg,End).
+
+.decl arm_instruction_in_referenced_string(EA:address)
+
+arm_instruction_in_referenced_string(EA):-
+    arm_in_referenced_string(A),
+    A band 1 = 0,
+    ( EA = A ; EA = A + 1 ),
+    instruction(EA,Size,_,_,_,_,_,_,_,_),
+    arm_in_referenced_string(A + Size - 1).
+
 litpool_ref(EA,EA,RefAddr,0,Size,OpIndex):-
     !invalid(EA,_),
     arch.simple_data_load(EA,RefAddr,Size),
-    instruction_memory_access_size(EA,OpIndex,Size).
+    instruction_memory_access_size(EA,OpIndex,Size),
+    !arm_instruction_in_referenced_string(EA).
 
 litpool_ref(EA,EA_load,RefAddr,Offset,Size,OpIndex):-
     arch.pc_relative_addr(EA,_,RefAddr),
@@ -393,7 +544,9 @@ litpool_ref(EA,EA_load,RefAddr,Offset,Size,OpIndex):-
     Offset = Data - RefAddr,
     !invalid(EA,_),
     !invalid(EA_load,_),
-    instruction_immediate_offset(EA,OpIndex,_,_).
+    instruction_immediate_offset(EA,OpIndex,_,_),
+    !arm_instruction_in_referenced_string(EA),
+    !arm_instruction_in_referenced_string(EA_load).
 
 /**
 Addresses where the propagation of indefinite data blocks should be limited.
@@ -1194,3 +1347,512 @@ block_heuristic(Block,"code",Size,0,Heuristic):-
         unresolved_block(BlockPred,"code",_),
         Heuristic = "arm: calculated dest"
     ).
+
+/**
+Cortex-M vector table (ARMv7-M ARM B1.5.3): word 0 is the initial SP, the other
+entries are handler addresses with bit 0 set.
+
+Recognised at the start of a code section when word 1 is the entry point and
+word 0 is word-aligned. It continues while each word is 0, a reserved entry
+(7-10, 13; some vendors store a checksum there) or an odd address inside a code
+section, for at least the 16 system entries. The table is data and every odd
+entry is Thumb code.
+*/
+.decl arm_vector_table_start(Start:address,Section:symbol)
+
+arm_vector_table_start(Start,Name):-
+    arch_info("Profile","Microcontroller"),
+    code_section(Name),
+    loaded_section(Start,_,Name),
+    entry_point(Entry),
+    data_word(Start+4,4,Reset),
+    as(Reset,address) = Entry,
+    data_word(Start,4,StackInit),
+    StackInit band 3 = 0.
+
+.decl arm_vector_handler_in_code(Value:number)
+
+arm_vector_handler_in_code(Value):-
+    arm_vector_table_start(Start,_),
+    J = range(1,512),
+    data_word(Start + 4*J,4,Value),
+    Value band 1 = 1,
+    code_section(Name),
+    loaded_section(Beg,End,Name),
+    as(Value - 1,address) >= Beg,
+    as(Value - 1,address) < End.
+
+.decl arm_vector_table_entry(Start:address,Index:unsigned,Value:number)
+
+arm_vector_table_entry(Start,1,Reset):-
+    arm_vector_table_start(Start,_),
+    data_word(Start+4,4,Reset).
+
+arm_vector_table_entry(Start,I+1,Value):-
+    arm_vector_table_entry(Start,I,_),
+    I < 511,
+    arm_vector_table_start(Start,Name),
+    loaded_section(_,End,Name),
+    Start + 4*(I+1) + 4 <= End,
+    data_word(Start + 4*(I+1),4,Value),
+    (
+        Value = 0
+        ;
+        I+1 = 7; I+1 = 8; I+1 = 9; I+1 = 10; I+1 = 13
+        ;
+        arm_vector_handler_in_code(Value)
+    ).
+
+.decl arm_vector_table(Start:address,Size:unsigned)
+
+arm_vector_table(Start,Size):-
+    arm_vector_table_start(Start,_),
+    N = max I : { arm_vector_table_entry(Start,I,_) },
+    N >= 15,
+    Size = 4*(N+1).
+
+invalid(EA,"arm: inside vector table"):-
+    arm_vector_table(Start,Size),
+    J = range(0,Size),
+    EA = Start + J,
+    instruction(EA,_,_,_,_,_,_,_,_,_).
+
+data_block_candidate(Start,Size):-
+    arm_vector_table(Start,Size).
+
+known_code(as(Value,address)):-
+    arm_vector_table(Start,Size),
+    arm_vector_table_entry(Start,I,Value),
+    4*I < Size,
+    arm_vector_handler_in_code(Value).
+
+/**
+A table of Thumb code addresses is data.
+
+A pointer word is 4-byte aligned in a code section, has bit 0 set, and a Thumb
+instruction decodes at the address minus 1. Decoded as code, a pointer word
+whose low halfword is below 0xE800 is two 16-bit instructions, the second being
+the top half of the address (0x0003xxxx gives `movs r3,r0` every 4 bytes); such
+a word is "strong". A table is a run of pointer words 4 bytes apart (one zero
+word allowed between two of them) with at least 3 strong words. Its entries
+are not made known code.
+
+The `range` generators are kept in rules of their own, without `instruction`,
+so that Souffle does not enumerate every word for every instruction.
+*/
+// every 4-byte-aligned word of a code section that holds an odd address inside a code section
+.decl arm_odd_word_into_code(EA:address,Target:address,Low:unsigned)
+
+arm_odd_word_into_code(EA,as(Value,address),as(Value band 65535,unsigned)):-
+    arch_info("Profile","Microcontroller"),
+    code_section(Name),
+    loaded_section(Beg,End,Name),
+    First = Beg + ((4 - (Beg band 3)) band 3),
+    First + 4 <= End,
+    J = range(0,(End - First) / 4),
+    EA = First + 4*J,
+    data_word(EA,4,Value),
+    Value band 1 = 1,
+    code_section(Name2),
+    loaded_section(Beg2,End2,Name2),
+    as(Value - 1,address) >= Beg2,
+    as(Value - 1,address) < End2.
+
+.decl arm_code_pointer_word(EA:address,Strong:unsigned)
+
+arm_code_pointer_word(EA,Strong):-
+    arm_odd_word_into_code(EA,Target,Low),
+    instruction(Target,_,_,_,_,_,_,_,_,_),
+    (
+        Low < 59392, Strong = 1
+        ;
+        Low >= 59392, Strong = 0
+    ).
+
+// the next pointer word of the same table: 4 bytes on, or 8 with a zero word between
+.decl arm_code_pointer_next(EA:address,Next:address)
+
+arm_code_pointer_next(EA,EA+4):-
+    arm_code_pointer_word(EA,_),
+    arm_code_pointer_word(EA+4,_).
+
+arm_code_pointer_next(EA,EA+8):-
+    arm_code_pointer_word(EA,_),
+    data_word(EA+4,4,0),
+    arm_code_pointer_word(EA+8,_).
+
+// a run from its first pointer word Start to EA, with K strong words so far
+.decl arm_code_pointer_run(Start:address,EA:address,K:unsigned)
+
+arm_code_pointer_run(EA,EA,S):-
+    arm_code_pointer_word(EA,S),
+    !arm_code_pointer_next(_,EA).
+
+arm_code_pointer_run(Start,Next,K+S):-
+    arm_code_pointer_run(Start,EA,K),
+    arm_code_pointer_next(EA,Next),
+    arm_code_pointer_word(Next,S).
+
+.decl arm_code_pointer_table(Start:address,Size:unsigned)
+
+arm_code_pointer_table(Start,Last + 4 - Start):-
+    arm_code_pointer_run(Start,Last,K),
+    !arm_code_pointer_next(Last,_),
+    K >= 3.
+
+// every byte address of a table (again a generator in a rule of its own)
+.decl arm_in_code_pointer_table(EA:address)
+
+arm_in_code_pointer_table(EA):-
+    arm_code_pointer_table(Start,Size),
+    J = range(0,Size),
+    EA = Start + J.
+
+invalid(EA,"arm: inside code pointer table"):-
+    arm_in_code_pointer_table(EA),
+    instruction(EA,_,_,_,_,_,_,_,_,_).
+
+data_block_candidate(Start,Size):-
+    arm_code_pointer_table(Start,Size).
+
+/**
+SP or PC where the ARMv7-M ARM (DDI 0403E.b, A7.7) makes a Thumb instruction
+UNPREDICTABLE:
+- data processing other than ADD, SUB, MOV, CMP, CMN with SP or PC;
+- CMP, CMN with PC;
+- a store of PC (and of SP for STRB, STRH, STRD, STREX), or with PC as base;
+- LDC, STC with PC as base and write-back;
+- MCR, MCRR, MRRC with SP or PC, MRC with SP;
+- BLX (register) with PC.
+*/
+.decl arm_no_sp_pc_operation(Prefix:symbol)
+
+arm_no_sp_pc_operation("AND"). arm_no_sp_pc_operation("ORR"). arm_no_sp_pc_operation("ORN").
+arm_no_sp_pc_operation("EOR"). arm_no_sp_pc_operation("BIC"). arm_no_sp_pc_operation("ADC").
+arm_no_sp_pc_operation("SBC"). arm_no_sp_pc_operation("RSB"). arm_no_sp_pc_operation("MVN").
+arm_no_sp_pc_operation("TST"). arm_no_sp_pc_operation("TEQ"). arm_no_sp_pc_operation("LSL").
+arm_no_sp_pc_operation("LSR"). arm_no_sp_pc_operation("ASR"). arm_no_sp_pc_operation("ROR").
+arm_no_sp_pc_operation("RRX"). arm_no_sp_pc_operation("MUL"). arm_no_sp_pc_operation("MLA").
+arm_no_sp_pc_operation("MLS"). arm_no_sp_pc_operation("SMUL"). arm_no_sp_pc_operation("SMLA").
+arm_no_sp_pc_operation("SMLS"). arm_no_sp_pc_operation("SMMUL"). arm_no_sp_pc_operation("SMMLA").
+arm_no_sp_pc_operation("SMMLS"). arm_no_sp_pc_operation("SMUAD"). arm_no_sp_pc_operation("SMUSD").
+arm_no_sp_pc_operation("UMULL"). arm_no_sp_pc_operation("UMLAL"). arm_no_sp_pc_operation("UMAAL").
+arm_no_sp_pc_operation("SDIV"). arm_no_sp_pc_operation("UDIV"). arm_no_sp_pc_operation("SXT").
+arm_no_sp_pc_operation("UXT"). arm_no_sp_pc_operation("BFI"). arm_no_sp_pc_operation("BFC").
+arm_no_sp_pc_operation("SBFX"). arm_no_sp_pc_operation("UBFX"). arm_no_sp_pc_operation("SSAT").
+arm_no_sp_pc_operation("USAT"). arm_no_sp_pc_operation("CLZ"). arm_no_sp_pc_operation("RBIT").
+arm_no_sp_pc_operation("REV"). arm_no_sp_pc_operation("QADD"). arm_no_sp_pc_operation("QSUB").
+arm_no_sp_pc_operation("QDADD"). arm_no_sp_pc_operation("QDSUB"). arm_no_sp_pc_operation("QASX").
+arm_no_sp_pc_operation("QSAX"). arm_no_sp_pc_operation("SADD"). arm_no_sp_pc_operation("SSUB").
+arm_no_sp_pc_operation("SASX"). arm_no_sp_pc_operation("SSAX"). arm_no_sp_pc_operation("UADD").
+arm_no_sp_pc_operation("USUB"). arm_no_sp_pc_operation("UASX"). arm_no_sp_pc_operation("USAX").
+arm_no_sp_pc_operation("SHADD"). arm_no_sp_pc_operation("SHSUB"). arm_no_sp_pc_operation("SHASX").
+arm_no_sp_pc_operation("SHSAX"). arm_no_sp_pc_operation("UHADD"). arm_no_sp_pc_operation("UHSUB").
+arm_no_sp_pc_operation("UHASX"). arm_no_sp_pc_operation("UHSAX"). arm_no_sp_pc_operation("UQADD").
+arm_no_sp_pc_operation("UQSUB"). arm_no_sp_pc_operation("UQASX"). arm_no_sp_pc_operation("UQSAX").
+arm_no_sp_pc_operation("USAD"). arm_no_sp_pc_operation("SEL"). arm_no_sp_pc_operation("PKH").
+
+.decl arm_sp_or_pc(Reg:register)
+
+arm_sp_or_pc(Reg):- arch.pc_reg(Reg).
+arm_sp_or_pc(Reg):- arch.stack_pointer(Reg).
+
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    arm_no_sp_pc_operation(Prefix),
+    substr(Operation,0,strlen(Prefix)) = Prefix,
+    instruction_get_op(EA,_,Op),
+    op_regdirect_contains_reg(Op,Reg),
+    arm_sp_or_pc(Reg).
+
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    (
+        substr(Operation,0,3) = "CMP";
+        substr(Operation,0,3) = "CMN"
+    ),
+    instruction_get_op(EA,_,Op),
+    op_regdirect_contains_reg(Op,Reg),
+    arch.pc_reg(Reg).
+
+// Stores: PC as the stored register, or as the base.
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    substr(Operation,0,3) = "STR",
+    instruction_get_op(EA,_,Op),
+    (
+        op_regdirect_contains_reg(Op,Reg),
+        arch.pc_reg(Reg)
+        ;
+        op_indirect_mapped(Op,_,Base,_,_,_,_),
+        arch.pc_reg(Base)
+    ).
+
+// STRB, STRH, STRD, STREX: SP as a stored register as well.
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    (
+        substr(Operation,0,4) = "STRB";
+        substr(Operation,0,4) = "STRH";
+        substr(Operation,0,4) = "STRD";
+        substr(Operation,0,4) = "STRE"
+    ),
+    instruction_get_op(EA,_,Op),
+    op_regdirect_contains_reg(Op,Reg),
+    arch.stack_pointer(Reg).
+
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    (
+        substr(Operation,0,3) = "LDC";
+        substr(Operation,0,3) = "STC"
+    ),
+    // STC with PC as base is UNPREDICTABLE in Thumb; LDC with PC as base is
+    // only defined as a literal load without write-back, and ddisasm does not
+    // record the write-back of the post-indexed form (`ldc2 p4,c0,[pc],#192`).
+    // On the M profile floating-point loads are VLDR, not LDC.
+    instruction_get_op(EA,_,Op),
+    op_indirect_mapped(Op,_,Base,_,_,_,_),
+    arch.pc_reg(Base).
+
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    (
+        substr(Operation,0,3) = "MCR";
+        substr(Operation,0,4) = "MRRC"
+    ),
+    instruction_get_op(EA,_,Op),
+    op_regdirect_contains_reg(Op,Reg),
+    arm_sp_or_pc(Reg).
+
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    substr(Operation,0,3) = "MRC",
+    instruction_get_op(EA,_,Op),
+    op_regdirect_contains_reg(Op,Reg),
+    arch.stack_pointer(Reg).
+
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    substr(Operation,0,3) = "BLX",
+    instruction_get_op(EA,_,Op),
+    op_regdirect_contains_reg(Op,Reg),
+    arch.pc_reg(Reg).
+
+/**
+More UNPREDICTABLE register uses (ARMv7-M ARM, DDI 0403E):
+- 32-bit LDM, POP with SP in the list, or with both PC and LR;
+- 32-bit STM, STMDB, PUSH with SP or PC in the list;
+- MRRC, MRRC2 with t == t2;
+- MOV, MOVW, MOVT (immediate) into SP or PC;
+- ADD, SUB with PC as two of the registers.
+Only the register list is checked for LDM/STM (SP as the base is POP/PUSH).
+*/
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    (
+        substr(Operation,0,3) = "LDM";
+        substr(Operation,0,3) = "POP"
+    ),
+    instruction_get_op(EA,_,Op),
+    op_register_bitfield(Op,_,_),
+    op_regdirect_contains_reg(Op,Reg),
+    arch.stack_pointer(Reg).
+
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    (
+        substr(Operation,0,3) = "LDM";
+        substr(Operation,0,3) = "POP"
+    ),
+    instruction_get_op(EA,_,Op),
+    op_register_bitfield(Op,_,_),
+    op_regdirect_contains_reg(Op,Pc),
+    arch.pc_reg(Pc),
+    op_regdirect_contains_reg(Op,"LR").
+
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    (
+        substr(Operation,0,3) = "STM";
+        substr(Operation,0,4) = "PUSH"
+    ),
+    instruction_get_op(EA,_,Op),
+    op_register_bitfield(Op,_,_),
+    op_regdirect_contains_reg(Op,Reg),
+    arm_sp_or_pc(Reg).
+
+invalid(EA,"arm: same register twice"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    substr(Operation,0,4) = "MRRC",
+    instruction_get_op(EA,I1,Op1),
+    instruction_get_op(EA,I2,Op2),
+    I1 < I2,
+    op_regdirect(Op1,RegIn),
+    op_regdirect(Op2,RegIn).
+
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    substr(Operation,0,3) = "MOV",
+    instruction_get_op(EA,_,ImmOp),
+    op_immediate(ImmOp,_,_),
+    instruction_get_op(EA,_,Op),
+    op_regdirect_contains_reg(Op,Reg),
+    arm_sp_or_pc(Reg).
+
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    (
+        substr(Operation,0,3) = "ADD";
+        substr(Operation,0,3) = "SUB"
+    ),
+    instruction_get_op(EA,I1,Op1),
+    instruction_get_op(EA,I2,Op2),
+    I1 < I2,
+    op_regdirect_contains_reg(Op1,Pc1),
+    arch.pc_reg(Pc1),
+    op_regdirect_contains_reg(Op2,Pc2),
+    arch.pc_reg(Pc2).
+
+// ADD, SUB (immediate) into SP from a register other than SP: "if d == 13 ...
+// then UNPREDICTABLE" (T3, T4). With Rn = SP it is ADD/SUB (SP plus immediate).
+// ddisasm keeps the destination as the last operand.
+invalid(EA,"arm: SP or PC not allowed here"):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,Operation),
+    (
+        substr(Operation,0,3) = "ADD";
+        substr(Operation,0,3) = "SUB"
+    ),
+    instruction_get_op(EA,_,ImmOp),
+    op_immediate(ImmOp,_,_),
+    instruction_get_dest_op(EA,_,DestOp),
+    op_regdirect_contains_reg(DestOp,Sp),
+    arch.stack_pointer(Sp),
+    instruction_get_src_op(EA,_,SrcOp),
+    op_regdirect_contains_reg(SrcOp,Src),
+    Src != Sp.
+
+/**
+A NOP that runs into something that is not code is padding, not evidence.
+Compilers pad with NOP before a literal pool, and a conditional branch may
+target that padding (e.g. after __builtin_unreachable); without this, "invalid"
+propagated back from the data after it removes real code. Only the NOP
+encodings (0xbf00, 0xf3af8000): arch.is_nop also matches "movs r0,r0" (0x0000),
+which is common in data.
+*/
+arm_padding_nop(EA):-
+    arch_info("Profile","Microcontroller"),
+    instruction_get_operation(EA,"NOP").
+
+/**
+Advanced SIMD and half-precision arithmetic do not exist on the M profile
+before Armv8.1-M MVE: "ARMv7-M does not support Advanced SIMD", and the FP
+extension has F16 only in VCVTB/VCVTT. Recognised by the data type in the
+operation ("VHADD.S32", "VCADD.F16"):
+- integer and polynomial types (.I8 ... .P16) and sizes .8, .16;
+- .32, .64 except on VMOV, VLDR, VSTR;
+- .S16, .U16, .S32, .U32 except on VCVT;
+- .F16 except on VCVTB, VCVTT;
+- operations that only Advanced SIMD has.
+*/
+.decl arm_neon_type(Type:symbol)
+
+arm_neon_type(".I8"). arm_neon_type(".I16"). arm_neon_type(".I32"). arm_neon_type(".I64").
+arm_neon_type(".S8"). arm_neon_type(".U8"). arm_neon_type(".P8"). arm_neon_type(".P16").
+arm_neon_type(".P64"). arm_neon_type(".S64"). arm_neon_type(".U64").
+arm_neon_type(".8"). arm_neon_type(".16").
+
+.decl arm_neon_only_operation(Base:symbol)
+
+arm_neon_only_operation("VCADD"). arm_neon_only_operation("VCMLA"). arm_neon_only_operation("VPADD").
+arm_neon_only_operation("VPMAX"). arm_neon_only_operation("VPMIN"). arm_neon_only_operation("VRECPE").
+arm_neon_only_operation("VRECPS"). arm_neon_only_operation("VRSQRTE"). arm_neon_only_operation("VRSQRTS").
+arm_neon_only_operation("VACGE"). arm_neon_only_operation("VACGT"). arm_neon_only_operation("VACLE").
+arm_neon_only_operation("VACLT"). arm_neon_only_operation("VCEQ"). arm_neon_only_operation("VCGE").
+arm_neon_only_operation("VCGT"). arm_neon_only_operation("VCLE"). arm_neon_only_operation("VCLT").
+arm_neon_only_operation("VTST"). arm_neon_only_operation("VABD"). arm_neon_only_operation("VMAX").
+arm_neon_only_operation("VMIN"). arm_neon_only_operation("VAND"). arm_neon_only_operation("VORR").
+arm_neon_only_operation("VORN"). arm_neon_only_operation("VEOR"). arm_neon_only_operation("VBIC").
+arm_neon_only_operation("VBIF"). arm_neon_only_operation("VBIT"). arm_neon_only_operation("VBSL").
+arm_neon_only_operation("VSWP"). arm_neon_only_operation("VMVN"). arm_neon_only_operation("VZIP").
+arm_neon_only_operation("VUZP"). arm_neon_only_operation("VTRN"). arm_neon_only_operation("VTBL").
+arm_neon_only_operation("VTBX"). arm_neon_only_operation("VEXT"). arm_neon_only_operation("VDUP").
+arm_neon_only_operation("VHADD"). arm_neon_only_operation("VHSUB"). arm_neon_only_operation("VRHADD").
+arm_neon_only_operation("VSDOT"). arm_neon_only_operation("VUDOT"). arm_neon_only_operation("VFMAL").
+arm_neon_only_operation("VFMSL").
+
+invalid(EA,"arm: Advanced SIMD or FP16 absent on M profile"):-
+    arch_info("Profile","Microcontroller"),
+    !arch_info("Arch","v8_1_M_Main"),
+    instruction_get_operation(EA,Operation),
+    substr(Operation,0,1) = "V",
+    (
+        arm_neon_type(Type),
+        contains(Type,Operation)
+        ;
+        (contains(".32",Operation); contains(".64",Operation)),
+        substr(Operation,0,4) != "VMOV",
+        substr(Operation,0,4) != "VLDR",
+        substr(Operation,0,4) != "VSTR"
+        ;
+        (contains(".S16",Operation); contains(".U16",Operation);
+         contains(".S32",Operation); contains(".U32",Operation)),
+        substr(Operation,0,4) != "VCVT"
+        ;
+        contains(".F16",Operation),
+        substr(Operation,0,5) != "VCVTB",
+        substr(Operation,0,5) != "VCVTT"
+        ;
+        arm_neon_only_operation(Base),
+        substr(Operation,0,strlen(Base)) = Base,
+        (
+            strlen(Operation) = strlen(Base)
+            ;
+            substr(Operation,strlen(Base),1) = "."
+        )
+    ).
+
+/**
+A conditional SVC inside an IT block does not end the IT block: SVC returns to
+the next instruction, which must stay in the same block or it is printed
+without its condition (`ite ne; svcne #255; moveq r5,#2` -> `movs r5,#2`).
+*/
+must_fallthrough(From,To):-
+    may_fallthrough(From,To),
+    instruction_get_operation(From,Operation),
+    arch.syscall_operation(Operation),
+    arch.it_conditional(From,IT),
+    arch.it_conditional(To,IT).
+
+/**
+Raw Microcontroller-profile image (`--base`): a direct call, jump or
+must-fallthrough to something that is not an instruction is invalid, as for
+ELF binaries. code_inference.dl turns this check off for every RAW binary
+(d137b9cf); same body as the rule there.
+*/
+invalid(EA,Type):-
+    binary_format("RAW"),
+    arch_info("Profile","Microcontroller"),
+    (
+        direct_call(EA,Dest),       Type = "direct_call to invalid";
+        direct_jump(EA,Dest),       Type = "direct_jump to invalid";
+        must_fallthrough(EA,Dest),  Type = "must_fallthrough to invalid"
+    ),
+    !instruction(Dest,_,_,_,_,_,_,_,_,_),
+    Dest != 0,
+    !zero_size_function_call(EA,Dest).

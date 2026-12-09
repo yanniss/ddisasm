@@ -179,6 +179,10 @@ data_object_candidate(LitPoolAddr,Size,"symbol-symbol"):-
 data_object_point(LitPoolAddr,Size,"symbol",5,"arm literal pool"),
 data_object_candidate(LitPoolAddr,Size,"symbol"):-
     litpool_ref(EA,_,RefAddr,LitPoolOffset,Size,_),
+    // An address on ARM32 is 4 bytes: an 8-byte literal (LDRD, LDM) whose first
+    // word is an address is a 4-byte address and a second word, not one 8-byte
+    // symbol (".quad label" cannot be relocated on ARM32).
+    arch.pointer_size(Size),
     LitPoolAddr = RefAddr+as(LitPoolOffset,address),
     symbolic_operand_candidate(EA,_,RefAddr,_),
     !symbol_minus_symbol_litpool_access_pattern(LitPoolAddr,_,_,_,_,_,_,_,_).

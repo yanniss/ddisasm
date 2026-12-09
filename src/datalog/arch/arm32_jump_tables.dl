@@ -395,3 +395,114 @@ data_block_candidate(Block,Size):-
 
 jump_table_candidate(EA,DataEA,DataSize,TargetEA):-
     arm_jump_table_candidate(EA,_,_,DataEA,DataSize,TargetEA,_,_,_).
+
+/**
+Switch helper with the table right after the call (layout as in compiler-rt
+lib/builtins/arm/switch8.S): byte 0 = number of cases N, then one byte per
+case, then the default case. The helper (either order, any registers):
+
+    mov   B, lr          ; B = address after the call (+1, Thumb)
+    subs  B, B, #1       ; B = table
+    ldrb  C, [B]         ; C = N
+    adds  B, B, #1       ; B = table + 1
+    ...                  ; X = index, or N if the index is not below N
+    ldrb  X, [B, I]      ; X = byte of the case
+    lsls  X, X, #1
+    adds  X, B, X        ; X = table + 1 + 2 * byte
+    (pop)
+    bx    X
+
+The bytes after the call are data, and each entry gives a code address:
+table + 1 + 2 * byte.
+*/
+.decl arm_switch_helper_dispatch(Base:input_reg,Load:address)
+
+arm_switch_helper_dispatch(Base,Load):-
+    instruction_get_operation(Load,"LDRB"),
+    instruction_get_op(Load,1,OpLoad),
+    op_indirect(OpLoad,"NONE",Base,Index,_,0,_),
+    Index != "NONE",
+    instruction_get_op(Load,2,OpX),
+    op_regdirect(OpX,X),
+    next(Load,Shift),
+    instruction_get_operation(Shift,"LSLS"),
+    instruction_get_op(Shift,1,OpS1), op_regdirect(OpS1,X),
+    instruction_get_op(Shift,2,OpS2), op_immediate(OpS2,1,_),
+    instruction_get_op(Shift,3,OpS3), op_regdirect(OpS3,X),
+    next(Shift,Sum),
+    instruction_get_operation(Sum,"ADDS"),
+    instruction_get_op(Sum,1,OpA1), op_regdirect(OpA1,Base),
+    instruction_get_op(Sum,2,OpA2), op_regdirect(OpA2,X),
+    instruction_get_op(Sum,3,OpA3), op_regdirect(OpA3,X),
+    (
+        next(Sum,Jump)
+        ;
+        next(Sum,Pop),
+        instruction_get_operation(Pop,"POP"),
+        next(Pop,Jump)
+    ),
+    instruction_get_operation(Jump,"BX"),
+    instruction_get_op(Jump,1,OpJ),
+    op_regdirect(OpJ,X).
+
+.decl arm_switch_helper(Helper:address)
+
+arm_switch_helper(Helper):-
+    direct_call(_,Helper),
+    (
+        Mov = Helper
+        ;
+        next(Helper,Mov)
+    ),
+    instruction_get_operation(Mov,"MOV"),
+    instruction_get_op(Mov,1,OpLr), op_regdirect(OpLr,"LR"),
+    instruction_get_op(Mov,2,OpB), op_regdirect(OpB,Base),
+    next(Mov,Sub),
+    instruction_get_operation(Sub,"SUBS"),
+    instruction_get_op(Sub,1,OpSub1), op_regdirect(OpSub1,Base),
+    instruction_get_op(Sub,2,OpSub2), op_immediate(OpSub2,1,_),
+    instruction_get_op(Sub,3,OpSub3), op_regdirect(OpSub3,Base),
+    next(Sub,Count),
+    instruction_get_operation(Count,"LDRB"),
+    instruction_get_op(Count,1,OpCount),
+    op_indirect(OpCount,"NONE",Base,"NONE",_,0,_),
+    next(Count,Inc),
+    instruction_get_operation(Inc,"ADDS"),
+    instruction_get_op(Inc,1,OpInc1), op_regdirect(OpInc1,Base),
+    instruction_get_op(Inc,2,OpInc2), op_immediate(OpInc2,1,_),
+    instruction_get_op(Inc,3,OpInc3), op_regdirect(OpInc3,Base),
+    arm_switch_helper_dispatch(Base,Load),
+    Load > Inc,
+    Load < Helper + 32.
+
+/**
+Call: the BL to the helper; Table: address right after it; N: number of cases.
+*/
+.decl arm_switch_helper_table(Call:address,Table:address,N:unsigned)
+
+arm_switch_helper_table(Call,Table,N):-
+    arm_switch_helper(Helper),
+    direct_call(Call,Helper),
+    instruction(Call,CallSize,_,_,_,_,_,_,_,_),
+    Table = as(Call - (Call band 1) + CallSize,address),
+    data_byte(Table,N).
+
+// The bytes of the table (N + 2, rounded up to even) are not instructions.
+invalid(EA,"arm: inside switch helper table"):-
+    arm_switch_helper_table(_,Table,N),
+    Size = N + 2 + ((N + 2) band 1),
+    I = range(0,Size / 2),
+    EA = as(Table + 2 * I + 1,address),
+    instruction(EA,_,_,_,_,_,_,_,_,_).
+
+data_block_candidate(Table,Size):-
+    arm_switch_helper_table(_,Table,N),
+    Size = N + 2 + ((N + 2) band 1).
+
+// N case entries plus the default entry: each gives a code address.
+jump_table_candidate(Call,Entry,1,Target):-
+    arm_switch_helper_table(Call,Table,N),
+    I = range(0,N + 1),
+    Entry = as(Table + 1 + I,address),
+    data_byte(Entry,Byte),
+    Target = as(Table + 1 + 2 * Byte,address).
