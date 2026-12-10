@@ -327,6 +327,12 @@ void MachoReader::addAuxData()
             RelocationTuples.insert(
                 {Binding.address(), "CHAINED_BIND", SymbolName, Binding.addend(), 0, "", "MACHO"});
         }
+
+        for (const auto &Rebase : Fixups->rebases())
+        {
+            RelocationTuples.insert(
+                {Rebase.address(), "CHAINED_REBASE", "", static_cast<int64_t>(Rebase.target()), 0, "", "MACHO"});
+        }
     }
     Module->addAuxData<gtirb::schema::Relocations>(std::move(RelocationTuples));
 

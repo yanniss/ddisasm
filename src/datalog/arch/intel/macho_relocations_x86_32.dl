@@ -1,0 +1,11 @@
+// Synthetic chained fixup types emitted by MachoReader
+macho_relocation_size("X86","CHAINED_BIND",32).
+macho_relocation_size("X86","CHAINED_REBASE",32).
+
+// Numeric Reloc.type() strings emitted by MachoReader (std::to_string(Reloc.type()))
+macho_relocation_size("X86","0",32). // GENERIC_RELOC_VANILLA
+macho_relocation_size("X86","1",32). // GENERIC_RELOC_PAIR
+macho_relocation_size("X86","2",32). // GENERIC_RELOC_SECTDIFF
+macho_relocation_size("X86","3",32). // GENERIC_RELOC_PB_LA_PTR
+macho_relocation_size("X86","4",32). // GENERIC_RELOC_LOCAL_SECTDIFF
+macho_relocation_size("X86","5",32). // GENERIC_RELOC_TLV

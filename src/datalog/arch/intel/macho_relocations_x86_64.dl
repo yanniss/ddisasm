@@ -1,0 +1,14 @@
+// Synthetic chained fixup types emitted by MachoReader
+macho_relocation_size("X64","CHAINED_BIND",64).
+macho_relocation_size("X64","CHAINED_REBASE",64).
+
+macho_relocation_size("X64","0",64). // X86_64_RELOC_UNSIGNED
+macho_relocation_size("X64","1",32). // X86_64_RELOC_SIGNED
+macho_relocation_size("X64","2",32). // X86_64_RELOC_BRANCH
+macho_relocation_size("X64","3",32). // X86_64_RELOC_GOT_LOAD
+macho_relocation_size("X64","4",32). // X86_64_RELOC_GOT
+macho_relocation_size("X64","5",64). // X86_64_RELOC_SUBTRACTOR
+macho_relocation_size("X64","6",32). // X86_64_RELOC_SIGNED_1
+macho_relocation_size("X64","7",32). // X86_64_RELOC_SIGNED_2
+macho_relocation_size("X64","8",32). // X86_64_RELOC_SIGNED_4
+macho_relocation_size("X64","9",32). // X86_64_RELOC_TLV

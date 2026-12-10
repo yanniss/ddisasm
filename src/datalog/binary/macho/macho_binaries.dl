@@ -46,8 +46,8 @@ special_data_section("__DATA,__objc_imageinfo").
 // detect references  to libraries (calls to plt)
 .decl macho_plt_section(Name:symbol)
 
-macho_plt_section("__stubs").
-macho_plt_section("__auth_stubs").
+macho_plt_section("__TEXT,__stubs").
+macho_plt_section("__TEXT,__auth_stubs").
 
 .decl macho_got_section(Name:symbol)
 
@@ -70,6 +70,14 @@ macho_plt_entry(EA, Function):-
     StubLen > 5,
     substr(StubName, StubLen - 5, 5) = "@stub",
     Function = substr(StubName, 0, StubLen - 5).
+
+macho_plt_entry(EA, Function) :-
+    binary_format("MACHO"),
+    symbol(EA, _, _, _, _, _, "MACHO", _, ThunkName),
+    ThunkLen = strlen(ThunkName),
+    ThunkLen > 7,
+    substr(ThunkName, ThunkLen - 7, 7) = "__thunk",
+    Function = substr(ThunkName, 0, ThunkLen - 7).
 
 plt_block(Block, Function):-
    macho_plt_entry(EA, Function),

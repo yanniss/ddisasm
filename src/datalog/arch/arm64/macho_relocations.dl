@@ -1,0 +1,16 @@
+// Synthetic chained fixup types emitted by MachoReader
+macho_relocation_size("ARM64","CHAINED_BIND",64).
+macho_relocation_size("ARM64","CHAINED_REBASE",64).
+
+macho_relocation_size("ARM64","0",64).  // ARM64_RELOC_UNSIGNED
+macho_relocation_size("ARM64","1",64).  // ARM64_RELOC_SUBTRACTOR
+macho_relocation_size("ARM64","2",32).  // ARM64_RELOC_BRANCH26
+macho_relocation_size("ARM64","3",32).  // ARM64_RELOC_PAGE21
+macho_relocation_size("ARM64","4",32).  // ARM64_RELOC_PAGEOFF12
+macho_relocation_size("ARM64","5",32).  // ARM64_RELOC_GOT_LOAD_PAGE21
+macho_relocation_size("ARM64","6",32).  // ARM64_RELOC_GOT_LOAD_PAGEOFF12
+macho_relocation_size("ARM64","7",32).  // ARM64_RELOC_POINTER_TO_GOT
+macho_relocation_size("ARM64","8",32).  // ARM64_RELOC_TLVP_LOAD_PAGE21
+macho_relocation_size("ARM64","9",32).  // ARM64_RELOC_TLVP_LOAD_PAGEOFF12
+macho_relocation_size("ARM64","10",32). // ARM64_RELOC_ADDEND
+macho_relocation_size("ARM64","11",64). // ARM64_RELOC_AUTHENTICATED_POINTER
