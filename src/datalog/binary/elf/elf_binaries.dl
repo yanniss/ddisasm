@@ -207,6 +207,14 @@ no_return_function("__stack_chk_fail(@.*)?"):- binary_format("ELF").
 no_return_function("__assert_fail(@.*)?"):- binary_format("ELF").
 no_return_function("longjmp(@.*)?"):- binary_format("ELF").
 no_return_function("__clang_call_terminate"):- binary_format("ELF").
+// C++: the Itanium ABI's throwers, the unwinder's resume, and libstdc++'s
+// std::terminate, std::rethrow_exception and std::__throw_* helpers.
+no_return_function("__cxa_(re)?throw(@.*)?"):- binary_format("ELF").
+no_return_function("__cxa_(bad_cast|bad_typeid|throw_bad_array_new_length|pure_virtual|deleted_virtual)(@.*)?"):- binary_format("ELF").
+no_return_function("_Unwind_Resume(@.*)?"):- binary_format("ELF").
+no_return_function("_ZSt9terminatev(@.*)?"):- binary_format("ELF").
+no_return_function("_ZSt17rethrow_exceptionNSt15__exception_ptr13exception_ptrE(@.*)?"):- binary_format("ELF").
+no_return_function("_ZSt[0-9]+__throw_[A-Za-z_]+[A-Za-z0-9_]*(@.*)?"):- binary_format("ELF").
 
 ////////////////////////////////////////////////////////////////////////////
 // exception inputs
