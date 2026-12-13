@@ -75,9 +75,6 @@ address_in_data_refined(EA,Dest):-
 //////////////////////////////////////////////////////////////////////////
 // GOT & Indirect Symbol Pointers
 
-// .decl got_reference_pointer(EA:address)
-// .output got_reference_pointer
-
 got_reference_pointer(EA):-
     binary_format("MACHO"),
     loaded_section(EA,_,"__DATA_CONST,__got").
@@ -123,8 +120,6 @@ got_reference(Got_entry,Symbol):-
 
 //////////////////////////////////////////////////////////////////////////
 // Entry Point, Main Function & Mach-O Header Intrinsic
-
-// .decl start_function(ea:address)
 
 start_function(EA):-
     binary_format("MACHO"),
