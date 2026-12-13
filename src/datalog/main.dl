@@ -97,7 +97,7 @@ Convert between input_reg and register with arch.reg_map
 #include "binary/pe/jump_tables.dl"
 #include "binary/pe/symbolization.dl"
 #include "binary/macho/macho_binaries.dl"
-// #include "binary/macho/symbolization.dl"
+#include "binary/macho/symbolization.dl"
 
 // Architecture specific predicates.
 #include "arch/arch.dl"

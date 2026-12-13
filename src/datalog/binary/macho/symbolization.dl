@@ -1,4 +1,8 @@
-.decl elf_relocation_size(ISA:symbol,Type:symbol,Size:unsigned)
+/**
+Mach-O-specific rules and relations for symbolization
+*/
+
+.decl macho_relocation_size(ISA:symbol,Type:symbol,Size:unsigned)
 
 #ifdef ARCH_ARM64
     #include "../../arch/arm64/macho_relocations.dl"
@@ -13,6 +17,160 @@ relocation_size(Type,Size):-
     binary_format("MACHO"),
     macho_relocation_size(ISA,Type,Size).
 
+/**
+Relocation types that represent internal rebase fixups (no target symbol).
+*/
 .decl macho_rebase_reloc(Type:symbol)
 
 macho_rebase_reloc("CHAINED_REBASE").
+
+/**
+Subtractor relocation types in Mach-O object files (encode `- Symbol` rather than `+ Symbol`).
+*/
+.decl macho_subtractor_reloc(ISA:symbol,Type:symbol)
+
+macho_subtractor_reloc("ARM64","1"). // ARM64_RELOC_SUBTRACTOR
+macho_subtractor_reloc("X64","5").   // X86_64_RELOC_SUBTRACTOR
+macho_subtractor_reloc("X86","2").   // GENERIC_RELOC_SECTDIFF
+macho_subtractor_reloc("X86","4").   // GENERIC_RELOC_LOCAL_SECTDIFF
+
+// Adjust x86-64 object relocations that encode trailing immediate byte counts
+// (X86_64_RELOC_SIGNED_1 = 6, SIGNED_2 = 7, SIGNED_4 = 8).
+relocation_adjustment(EA,-1,"distance-to-pc"):-
+    binary_format("MACHO"),
+    binary_isa("X64"),
+    relocation(EA,"6",_,_,_,_,_).
+
+relocation_adjustment(EA,-2,"distance-to-pc"):-
+    binary_format("MACHO"),
+    binary_isa("X64"),
+    relocation(EA,"7",_,_,_,_,_).
+
+relocation_adjustment(EA,-4,"distance-to-pc"):-
+    binary_format("MACHO"),
+    binary_isa("X64"),
+    relocation(EA,"8",_,_,_,_,_).
+
+// Unlike ELF, MachoReader emits SymbolIndex = 0 so symbols are matched by name.
+symbolic_expr_from_relocation(EA,Size/8,Symbol,Addend+Adjustment,TargetEA):-
+    binary_isa(ISA),
+    binary_format("MACHO"),
+    relocation(EA,Type,Symbol,Addend,_,_,_),
+    relocation_size(Type,Size),
+    !macho_rebase_reloc(Type),
+    !macho_subtractor_reloc(ISA,Type),
+    Symbol != "",
+    relocation_adjustment_total(EA,Adjustment),
+    symbol(TargetEA,_,_,_,_,_,_,_,Symbol).
+
+// Internal pointer rebases from LC_DYLD_CHAINED_FIXUPS where Addend holds
+// the decoded target virtual address.
+address_in_data_refined(EA,Dest):-
+    binary_format("MACHO"),
+    relocation(EA,Type,_,Addend,_,_,_),
+    macho_rebase_reloc(Type),
+    Addend != 0,
+    Dest = as(Addend,address).
+
+//////////////////////////////////////////////////////////////////////////
+// GOT & Indirect Symbol Pointers
+
+// .decl got_reference_pointer(EA:address)
+// .output got_reference_pointer
+
+got_reference_pointer(EA):-
+    binary_format("MACHO"),
+    loaded_section(EA,_,"__DATA_CONST,__got").
+
+got_reference_pointer(EA):-
+    binary_format("MACHO"),
+    loaded_section(EA,_,"__DATA_CONST,__auth_got"),
+    !loaded_section(_,_,"__DATA_CONST,__got").
+
+got_reference_pointer(EA):-
+    binary_format("MACHO"),
+    loaded_section(EA,_,"__DATA,__got"),
+    !loaded_section(_,_,"__DATA_CONST,__got"),
+    !loaded_section(_,_,"__DATA_CONST,__auth_got").
+
+got_reference_pointer(EA):-
+    binary_format("MACHO"),
+    loaded_section(EA,_,"__DATA,__la_symbol_ptr"),
+    !loaded_section(_,_,"__DATA_CONST,__got"),
+    !loaded_section(_,_,"__DATA_CONST,__auth_got"),
+    !loaded_section(_,_,"__DATA,__got").
+
+// GOT entries populated via CHAINED_BIND or Mach-O relocations
+got_reference(EA,Symbol):-
+    binary_format("MACHO"),
+    macho_got_section(Name),
+    loaded_section(Beg,End,Name),
+    EA >= Beg, EA < End,
+    relocation(EA,RelType,Symbol,_,_,_,_),
+    !macho_rebase_reloc(RelType),
+    Symbol != "",
+    symbol(_,_,_,_,_,_,_,_,Symbol).
+
+// GOT entries already resolved into symbolic expressions
+got_reference(Got_entry,Symbol):-
+    binary_format("MACHO"),
+    macho_got_section(Name),
+    loaded_section(Beg,End,Name),
+    Got_entry >= Beg,
+    Got_entry < End,
+    arch.pointer_size(Ptr),
+    symbolic_expr(Got_entry,Ptr,Symbol,0).
+
+//////////////////////////////////////////////////////////////////////////
+// Entry Point, Main Function & Mach-O Header Intrinsic
+
+// .decl start_function(ea:address)
+
+start_function(EA):-
+    binary_format("MACHO"),
+    (
+        function_symbol(EA,"_start");
+        function_symbol(EA,"start")
+    ).
+
+start_function(Start_location):-
+    binary_format("MACHO"),
+    !function_symbol(Start_location,"_start"),
+    !function_symbol(Start_location,"start"),
+    entry_point(Start_location),
+    code(Start_location).
+
+main_function(EA):-
+    binary_format("MACHO"),
+    (
+        function_symbol(EA,"_main");
+        function_symbol(EA,"main")
+    ).
+
+// Modern macOS executables using LC_MAIN set entry_point directly to _main.
+main_function(EA):-
+    binary_format("MACHO"),
+    !binary_type("REL"),
+    !function_symbol(_,"_main"),
+    !function_symbol(_,"main"),
+    entry_point(EA),
+    code(EA).
+
+inferred_special_symbol(EA,"_main","GLOBAL","DEFAULT","FUNC","Beg"):-
+    binary_format("MACHO"),
+    !binary_type("REL"),
+    !symbol(EA,_,"FUNC",_,_,_,_,_,_),
+    main_function(EA).
+
+// __mh_execute_header resides at the start of __TEXT (base_address) and is
+// defined automatically by ld64/lld for MH_EXECUTE images.
+inferred_special_symbol(Base,"__mh_execute_header","GLOBAL","DEFAULT","NONE","Beg"):-
+    binary_format("MACHO"),
+    binary_type("EXEC"),
+    base_address(Base),
+    !symbol(_,_,_,_,_,_,_,_,"__mh_execute_header").
+
+abi_intrinsic(Base,"__mh_execute_header"):-
+    binary_format("MACHO"),
+    binary_type("EXEC"),
+    base_address(Base).
