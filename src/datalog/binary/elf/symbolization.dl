@@ -80,9 +80,11 @@ either the .got or .got.plt section.
 .output got_reference_pointer
 
 got_reference_pointer(EA):-
+    binary_format("ELF"),
     loaded_section(EA,_,".got.plt").
 
 got_reference_pointer(EA):-
+    binary_format("ELF"),
     loaded_section(EA,_,".got"),
     !loaded_section(_,_,".got.plt").
 
@@ -285,6 +287,7 @@ main_function(Main_location):-
     inferred_main_function(Main_location).
 
 inferred_special_symbol(EA,"_start","GLOBAL","HIDDEN","FUNC","Beg"):-
+    binary_format("ELF"),
     !binary_type("REL"),
     !symbol(EA,_,"FUNC",_,_,_,_,_,_),
     start_function(EA).
@@ -320,6 +323,7 @@ abi_intrinsic(Base,"_DYNAMIC"):-
     loaded_section(Base,_,".dynamic").
 
 inferred_special_symbol(EA,"_GLOBAL_OFFSET_TABLE_","LOCAL","DEFAULT","NONE","Beg"):-
+    binary_format("ELF"),
     !symbol(_,_,_,_,_,_,_,_,"_GLOBAL_OFFSET_TABLE_"),
     got_reference_pointer(EA).
 

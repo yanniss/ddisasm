@@ -1,7 +1,7 @@
 #include "MachoReader.h"
 
 #include <LIEF/MachO/enums.h>
-
+#include <LIEF/MachO/RelocationFixup.hpp>
 
 MachoReader::MachoReader(std::string Path, std::string Name, std::shared_ptr<gtirb::Context> Context,
                    gtirb::IR *IR, std::shared_ptr<LIEF::Binary> Binary)
@@ -292,10 +292,20 @@ void MachoReader::addAuxData()
 
     // Add `relocations` aux data table.
     std::set<auxdata::Relocation> RelocationTuples;
-
-    // Classic Mach-O relocations (object files, dysymtab external/local relocs)
+    // Classic Mach-O relocations + chained fixup rebases
     for (const LIEF::MachO::Relocation &Reloc : Macho->relocations())
     {
+        if (Reloc.origin() == LIEF::MachO::Relocation::ORIGIN::CHAINED_FIXUPS)
+        {
+            if (!Reloc.has_symbol())
+            {
+                const auto &Fixup = static_cast<const LIEF::MachO::RelocationFixup &>(Reloc);
+                RelocationTuples.insert(
+                    {Fixup.address(), "CHAINED_REBASE", "", static_cast<int64_t>(Fixup.target()), 0, "", "MACHO"});
+            }
+            continue;
+        }
+
         std::string SectionName;
         if (Reloc.has_section())
         {
@@ -327,14 +337,7 @@ void MachoReader::addAuxData()
             RelocationTuples.insert(
                 {Binding.address(), "CHAINED_BIND", SymbolName, Binding.addend(), 0, "", "MACHO"});
         }
-
-        for (const auto &Rebase : Fixups->rebases())
-        {
-            RelocationTuples.insert(
-                {Rebase.address(), "CHAINED_REBASE", "", static_cast<int64_t>(Rebase.target()), 0, "", "MACHO"});
-        }
     }
-    Module->addAuxData<gtirb::schema::Relocations>(std::move(RelocationTuples));
 
     // Add `libraries` aux data table (LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, etc.).
     std::vector<std::string> Libraries;
