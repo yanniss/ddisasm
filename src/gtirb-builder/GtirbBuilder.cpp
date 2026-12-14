@@ -41,14 +41,74 @@ gtirb::ErrorOr<GTIRB> GtirbBuilder::read(std::string Path)
     auto Context = std::make_shared<gtirb::Context>();
 
     // Parse an input binary with LIEF.
-    if(LIEF::ELF::is_elf(Path) || LIEF::PE::is_pe(Path) || LIEF::MachO::is_macho(Path))
+    if(LIEF::MachO::is_macho(Path))
+    {
+        gtirb::IR* IR = gtirb::IR::Create(*Context);
+
+        // TEMP
+        auto PrevLevel = LIEF::logging::get_level();
+        LIEF::logging::set_level(LIEF::logging::LEVEL::ERR);
+
+        std::unique_ptr<LIEF::MachO::FatBinary> Fat = LIEF::MachO::Parser::parse(Path);
+        LIEF::logging::set_level(PrevLevel);
+
+        if(!Fat || Fat->empty())
+        {
+            return GtirbBuilder::build_error::ParseError;
+        }
+
+        std::string BaseName = fs::path(Path).filename().string();
+
+        for(size_t i = 0; i < Fat->size(); ++i)
+        {
+            LIEF::MachO::Binary* BinPtr = Fat->at(i);
+            if(!BinPtr)
+            {
+                return GtirbBuilder::build_error::ParseError;
+            }
+
+            std::shared_ptr<LIEF::Binary> Slice(BinPtr, [](LIEF::Binary*) {});
+
+            std::string ModName = BaseName;
+            if(Fat->size() > 1)
+            {
+                switch(Slice->header().architecture())
+                {
+                    case LIEF::Header::ARCHITECTURES::X86_64:
+                        ModName += ".x86_64";
+                        break;
+                    case LIEF::Header::ARCHITECTURES::X86:
+                        ModName += ".x86";
+                        break;
+                    case LIEF::Header::ARCHITECTURES::ARM64:
+                        ModName += ".arm64";
+                        break;
+                    case LIEF::Header::ARCHITECTURES::ARM:
+                        ModName += ".arm";
+                        break;
+                    default:
+                        ModName += "." + std::to_string(i);
+                        break;
+                }
+            }
+
+            MachoReader Macho(Path, ModName, Context, IR, Slice);
+            Macho.build();
+        }
+
+        return GTIRB{Context, IR};
+    }
+
+    if(LIEF::ELF::is_elf(Path) || LIEF::PE::is_pe(Path))
     {
         gtirb::IR* IR = gtirb::IR::Create(*Context);
         // TEMP
-        LIEF::logging::set_level(LIEF::logging::LEVEL::CRITICAL);
-        // TEMP
+        auto PrevLevel = LIEF::logging::get_level();
+        LIEF::logging::set_level(LIEF::logging::LEVEL::ERR);
+
         std::shared_ptr<LIEF::Binary> Binary{
             LIEF::ELF::is_elf(Path) ? LIEF::ELF::Parser::parse(Path) : LIEF::Parser::parse(Path)};
+        LIEF::logging::set_level(PrevLevel);
 
         // If the binary had no sections, parse again with AUTO count method.
         if(LIEF::ELF::is_elf(Path) && Binary->sections().empty())
@@ -74,12 +134,6 @@ gtirb::ErrorOr<GTIRB> GtirbBuilder::read(std::string Path)
             {
                 PeReader Pe(Path, fs::path(Path).filename().string(), Context, IR, Binary);
                 Pe.build();
-                break;
-            }
-            case LIEF::Binary::FORMATS::MACHO:
-            {
-                MachoReader Macho(Path, fs::path(Path).filename().string(), Context, IR, Binary);
-                Macho.build();
                 break;
             }
             case LIEF::Binary::FORMATS::UNKNOWN:
